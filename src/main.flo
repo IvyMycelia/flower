@@ -8,6 +8,7 @@ import "src/globals.flo" as globals
 import "src/lexer.flo" as lexer
 import "src/ast.flo" as parser
 import "src/parser.flo" as parser
+import "src/type_store.flo" as semantic_types
 import "src/file.flo" as file
 import "src/module.flo" as module
 import "src/typecheck.flo" as typecheck
@@ -110,6 +111,7 @@ func main(argc: int, argv: @char[]): int
             else:
                 if system("mkdir -p output") != 0:
                     printf("%sFailed to create output directory\n%s", RED, RESET)
+                    semantic_types.reset()
                     return -1
                 end
 
@@ -119,6 +121,7 @@ func main(argc: int, argv: @char[]): int
             output: @FILE = fopen(out_c, "w")
             if not output:
                 printf("%sFailed to open output file\n%s", RED, RESET)
+                semantic_types.reset()
                 return -1
             end
 
@@ -140,6 +143,7 @@ func main(argc: int, argv: @char[]): int
             emit_string_runtime(output)
             emit_includes(mods, output)
             codegen(mods, output)
+            semantic_types.reset()
 
             prune_module_set(mods)
             fclose(output)

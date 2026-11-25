@@ -1164,6 +1164,24 @@ func register_func(env: @TypeEnv, ast: @AST, src: @char): void
     env.func_count = env.func_count + 1
 end
 
+func resolve_variable_declaration(env: @TypeEnv, ast: @AST): bool
+    ast.data._var_decl.semantic_type_id = 0
+
+    resolved: @TypeInfo = new TypeInfo
+    copy_type(resolved, &ast.data._var_decl.typeInfo)
+
+    if not resolve_type_alias(env, resolved, ast):
+        prune resolved
+        return false
+    end
+
+    copy_type(&ast.data._var_decl.typeInfo, resolved)
+    ast.data._var_decl.semantic_type_id = type_bridge.builtin_type_id(resolved)
+
+    prune resolved
+    return true
+end
+
 func register_var(env: @TypeEnv, ast: @AST, src: @char): void
     if ast == null:
         return
@@ -1173,19 +1191,16 @@ func register_var(env: @TypeEnv, ast: @AST, src: @char): void
         type_error(env, ast, "type environment struct table overflow")
         return
     end
-    info: @VarInfo = env.vars + env.var_count
 
-    info.src = src
-    info.name_start = ast.data._var_decl.name_start
-    info.name_length = ast.data._var_decl.name_length
-
-    copy_type(&info.typeInfo, &ast.data._var_decl.typeInfo)
-
-    if not resolve_type_alias(env, &info.typeInfo, ast):
+    if not resolve_variable_declaration(env, ast):
         return
     end
 
-    copy_type(&ast.data._var_decl.typeInfo, &info.typeInfo)
+    info: @VarInfo = env.vars + env.var_count
+    info.src = src
+    info.name_start = ast.data._var_decl.name_start
+    info.name_length = ast.data._var_decl.name_length
+    copy_type(&info.typeInfo, &ast.data._var_decl.typeInfo)
     info.binding_kind = VAR_BINDING_BASE
 
     env.var_count = env.var_count + 1
@@ -3555,6 +3570,10 @@ func typecheck_ast(env: @TypeEnv, ast: @AST, src: @char): void
             end
         
         else if curr.kind == AST_VAR_DECL:
+            if not resolve_variable_declaration(env, curr):
+                return
+            end
+
             if curr.data._var_decl.value != null:
                 value_type: @TypeInfo = new TypeInfo
                 expected_type: @TypeInfo = new TypeInfo
@@ -3862,7 +3881,6 @@ func check_modules(mods: @ModuleSet): int
         return failed_count
     end
 
-    
     for i in 0..mods.count:
         m: @Module = mods.modules + i
         current_type_module = m
@@ -3879,6 +3897,10 @@ func check_modules(mods: @ModuleSet): int
 
     count: int = env.error_count
     prune env
-    semantic_types.reset()
+
+    if count > 0:
+        semantic_types.reset()
+    end
+    
     return count
 end

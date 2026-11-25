@@ -154,6 +154,34 @@ prop func named_type(declaration_id: int, is_raw_union: bool): int
     return intern_semantic_type(kind, 0, 0, declaration_id, 0)
 end
 
+func require_semantic_type(id: int): @SemanticTypeNode
+    node: @SemanticTypeNode = find_semantic_type(id)
+    if node == null:
+        type_store_failure("invalid semantic type ID")
+    end
+    return node
+end
+
+prop func kind_of(id: int): int
+    node: @SemanticTypeNode = require_semantic_type(id)
+    return node.kind
+end
+
+prop func element_of(id: int): int
+    node: @SemanticTypeNode = require_semantic_type(id)
+    return node.element
+end
+
+prop func primitive_of(id: int): int
+    node: @SemanticTypeNode = require_semantic_type(id)
+    return node.primitive
+end
+
+prop func length_of(id: int): u64
+    node: @SemanticTypeNode = require_semantic_type(id)
+    return node.length
+end
+
 prop func reset(): void
     node: @SemanticTypeNode = semantic_type_head
     while node != null:

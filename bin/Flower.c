@@ -1585,6 +1585,7 @@ int32_t name_length;
 TypeInfo typeInfo;
 AST* value;
 int32_t union_member_index;
+int32_t semantic_type_id;
 } var_decl;
 
 
@@ -3605,6 +3606,191 @@ tail = node;
 }
 return head;
 }
+int32_t SEMANTIC_PRIMITIVE = ((int32_t)(INT64_C(1)));
+int32_t SEMANTIC_POINTER = ((int32_t)(INT64_C(2)));
+int32_t SEMANTIC_ARRAY = ((int32_t)(INT64_C(3)));
+int32_t SEMANTIC_UNION = ((int32_t)(INT64_C(4)));
+int32_t SEMANTIC_UNION_MEMBER = ((int32_t)(INT64_C(5)));
+int32_t SEMANTIC_STRUCT = ((int32_t)(INT64_C(6)));
+int32_t SEMANTIC_RAW_UNION = ((int32_t)(INT64_C(7)));
+typedef struct SemanticTypeNode SemanticTypeNode;
+
+
+typedef struct SemanticTypeNode {
+int32_t id;
+int32_t kind;
+int32_t primitive;
+int32_t element;
+int32_t other;
+uint64_t length;
+SemanticTypeNode* next;
+} SemanticTypeNode;
+SemanticTypeNode* semantic_type_head = NULL;
+int32_t semantic_type_count = ((int32_t)(INT64_C(0)));
+
+
+void mod_src_type_store_flo_type_store_failure(char* message) {
+printf("Internal type store error: %s\n", message);
+exit(((int32_t)(INT64_C(1))));
+}
+
+
+SemanticTypeNode* mod_src_type_store_flo_find_semantic_type(int32_t id) {
+SemanticTypeNode* node = semantic_type_head;
+while ((node != NULL)) {
+if ((node->id == id)) {
+return node;
+}
+node = node->next;
+}
+return NULL;
+}
+
+
+int32_t mod_src_type_store_flo_intern_semantic_type(int32_t kind, int32_t primitive, int32_t element, int32_t other, uint64_t length) {
+SemanticTypeNode* node = semantic_type_head;
+while ((node != NULL)) {
+if ((((((node->kind == kind)  &&  (node->primitive == primitive))  &&  (node->element == element))  &&  (node->length == length))  &&  (node->other == other))) {
+return node->id;
+}
+node = node->next;
+}
+if ((semantic_type_count == ((int32_t)(INT64_C(2147483647))))) {
+mod_src_type_store_flo_type_store_failure("type ID space exhausted");
+return ((int32_t)(INT64_C(0)));
+}
+node = malloc(sizeof(SemanticTypeNode));
+if ((node == NULL)) {
+mod_src_type_store_flo_type_store_failure("could not allocate type node");
+return ((int32_t)(INT64_C(0)));
+}
+semantic_type_count = flower_add_i32(semantic_type_count, ((int32_t)(INT64_C(1))));
+node->id = semantic_type_count;
+node->kind = kind;
+node->primitive = primitive;
+node->element = element;
+node->other = other;
+node->length = length;
+node->next = semantic_type_head;
+semantic_type_head = node;
+return node->id;
+}
+
+
+int32_t mod_src_type_store_flo_primitive_from_token(int32_t base) {
+if ((base == TOKEN_INT)) {
+base = TOKEN_I32;
+}
+if (((((base >= TOKEN_I8)  &&  (base <= TOKEN_STRING))  ||  (base == TOKEN_VOID))  ||  (base == TOKEN_NULL))) {
+return mod_src_type_store_flo_intern_semantic_type(SEMANTIC_PRIMITIVE, base, ((int32_t)(INT64_C(0))), ((int32_t)(INT64_C(0))), ((uint64_t)(UINT64_C(0))));
+}
+mod_src_type_store_flo_type_store_failure("expected a primitive type token");
+return ((int32_t)(INT64_C(0)));
+}
+
+
+int32_t mod_src_type_store_flo_pointer_type(int32_t element) {
+if ((mod_src_type_store_flo_find_semantic_type(element) == NULL)) {
+mod_src_type_store_flo_type_store_failure("invalid pointer element type");
+return ((int32_t)(INT64_C(0)));
+}
+return mod_src_type_store_flo_intern_semantic_type(SEMANTIC_POINTER, ((int32_t)(INT64_C(0))), element, ((int32_t)(INT64_C(0))), ((uint64_t)(UINT64_C(0))));
+}
+
+
+int32_t mod_src_type_store_flo_array_type(int32_t element, uint64_t length) {
+if ((mod_src_type_store_flo_find_semantic_type(element) == NULL)) {
+mod_src_type_store_flo_type_store_failure("invalid array element type");
+return ((int32_t)(INT64_C(0)));
+}
+return mod_src_type_store_flo_intern_semantic_type(SEMANTIC_ARRAY, ((int32_t)(INT64_C(0))), element, ((int32_t)(INT64_C(0))), length);
+}
+
+
+int32_t mod_src_type_store_flo_union_type(int32_t* members, int32_t count) {
+if ((count <= ((int32_t)(INT64_C(0))))) {
+mod_src_type_store_flo_type_store_failure("semantic union requires at least one member");
+return ((int32_t)(INT64_C(0)));
+}
+if ((members == NULL)) {
+mod_src_type_store_flo_type_store_failure("missing semantic union members");
+return ((int32_t)(INT64_C(0)));
+}
+int32_t tail = ((int32_t)(INT64_C(0)));
+int32_t index = count;
+while ((index > ((int32_t)(INT64_C(0))))) {
+index = flower_sub_i32(index, ((int32_t)(INT64_C(1))));
+SemanticTypeNode* member = mod_src_type_store_flo_find_semantic_type(members[index]);
+if ((member == NULL)) {
+mod_src_type_store_flo_type_store_failure("invalid semantic union member");
+return ((int32_t)(INT64_C(0)));
+}
+if ((member->kind == SEMANTIC_UNION_MEMBER)) {
+mod_src_type_store_flo_type_store_failure("member list is not a semantic type");
+return ((int32_t)(INT64_C(0)));
+}
+tail = mod_src_type_store_flo_intern_semantic_type(SEMANTIC_UNION_MEMBER, ((int32_t)(INT64_C(0))), members[index], tail, ((uint64_t)(UINT64_C(0))));
+}
+return mod_src_type_store_flo_intern_semantic_type(SEMANTIC_UNION, ((int32_t)(INT64_C(0))), tail, ((int32_t)(INT64_C(0))), ((uint64_t)(UINT64_C(0))));
+}
+
+
+int32_t mod_src_type_store_flo_named_type(int32_t declaration_id, int is_raw_union) {
+if ((declaration_id <= ((int32_t)(INT64_C(0))))) {
+mod_src_type_store_flo_type_store_failure("invalid named-type declaration ID");
+return ((int32_t)(INT64_C(0)));
+}
+int32_t kind = SEMANTIC_STRUCT;
+if (is_raw_union) {
+kind = SEMANTIC_RAW_UNION;
+}
+return mod_src_type_store_flo_intern_semantic_type(kind, ((int32_t)(INT64_C(0))), ((int32_t)(INT64_C(0))), declaration_id, ((uint64_t)(UINT64_C(0))));
+}
+
+
+SemanticTypeNode* mod_src_type_store_flo_require_semantic_type(int32_t id) {
+SemanticTypeNode* node = mod_src_type_store_flo_find_semantic_type(id);
+if ((node == NULL)) {
+mod_src_type_store_flo_type_store_failure("invalid semantic type ID");
+}
+return node;
+}
+
+
+int32_t mod_src_type_store_flo_kind_of(int32_t id) {
+SemanticTypeNode* node = mod_src_type_store_flo_require_semantic_type(id);
+return node->kind;
+}
+
+
+int32_t mod_src_type_store_flo_element_of(int32_t id) {
+SemanticTypeNode* node = mod_src_type_store_flo_require_semantic_type(id);
+return node->element;
+}
+
+
+int32_t mod_src_type_store_flo_primitive_of(int32_t id) {
+SemanticTypeNode* node = mod_src_type_store_flo_require_semantic_type(id);
+return node->primitive;
+}
+
+
+uint64_t mod_src_type_store_flo_length_of(int32_t id) {
+SemanticTypeNode* node = mod_src_type_store_flo_require_semantic_type(id);
+return node->length;
+}
+
+
+void mod_src_type_store_flo_reset() {
+SemanticTypeNode* node = semantic_type_head;
+while ((node != NULL)) {
+SemanticTypeNode* following = node->next;
+free(node);
+node = following;
+}
+semantic_type_head = NULL;
+semantic_type_count = ((int32_t)(INT64_C(0)));
+}
 
 
 char* mod_src_file_flo_read_file(char* path) {
@@ -3931,158 +4117,6 @@ mod_src_module_flo_prune_module((set->modules + i));
 }
 }
 free(set);
-}
-int32_t SEMANTIC_PRIMITIVE = ((int32_t)(INT64_C(1)));
-int32_t SEMANTIC_POINTER = ((int32_t)(INT64_C(2)));
-int32_t SEMANTIC_ARRAY = ((int32_t)(INT64_C(3)));
-int32_t SEMANTIC_UNION = ((int32_t)(INT64_C(4)));
-int32_t SEMANTIC_UNION_MEMBER = ((int32_t)(INT64_C(5)));
-int32_t SEMANTIC_STRUCT = ((int32_t)(INT64_C(6)));
-int32_t SEMANTIC_RAW_UNION = ((int32_t)(INT64_C(7)));
-typedef struct SemanticTypeNode SemanticTypeNode;
-
-
-typedef struct SemanticTypeNode {
-int32_t id;
-int32_t kind;
-int32_t primitive;
-int32_t element;
-int32_t other;
-uint64_t length;
-SemanticTypeNode* next;
-} SemanticTypeNode;
-SemanticTypeNode* semantic_type_head = NULL;
-int32_t semantic_type_count = ((int32_t)(INT64_C(0)));
-
-
-void mod_src_type_store_flo_type_store_failure(char* message) {
-printf("Internal type store error: %s\n", message);
-exit(((int32_t)(INT64_C(1))));
-}
-
-
-SemanticTypeNode* mod_src_type_store_flo_find_semantic_type(int32_t id) {
-SemanticTypeNode* node = semantic_type_head;
-while ((node != NULL)) {
-if ((node->id == id)) {
-return node;
-}
-node = node->next;
-}
-return NULL;
-}
-
-
-int32_t mod_src_type_store_flo_intern_semantic_type(int32_t kind, int32_t primitive, int32_t element, int32_t other, uint64_t length) {
-SemanticTypeNode* node = semantic_type_head;
-while ((node != NULL)) {
-if ((((((node->kind == kind)  &&  (node->primitive == primitive))  &&  (node->element == element))  &&  (node->length == length))  &&  (node->other == other))) {
-return node->id;
-}
-node = node->next;
-}
-if ((semantic_type_count == ((int32_t)(INT64_C(2147483647))))) {
-mod_src_type_store_flo_type_store_failure("type ID space exhausted");
-return ((int32_t)(INT64_C(0)));
-}
-node = malloc(sizeof(SemanticTypeNode));
-if ((node == NULL)) {
-mod_src_type_store_flo_type_store_failure("could not allocate type node");
-return ((int32_t)(INT64_C(0)));
-}
-semantic_type_count = flower_add_i32(semantic_type_count, ((int32_t)(INT64_C(1))));
-node->id = semantic_type_count;
-node->kind = kind;
-node->primitive = primitive;
-node->element = element;
-node->other = other;
-node->length = length;
-node->next = semantic_type_head;
-semantic_type_head = node;
-return node->id;
-}
-
-
-int32_t mod_src_type_store_flo_primitive_from_token(int32_t base) {
-if ((base == TOKEN_INT)) {
-base = TOKEN_I32;
-}
-if (((((base >= TOKEN_I8)  &&  (base <= TOKEN_STRING))  ||  (base == TOKEN_VOID))  ||  (base == TOKEN_NULL))) {
-return mod_src_type_store_flo_intern_semantic_type(SEMANTIC_PRIMITIVE, base, ((int32_t)(INT64_C(0))), ((int32_t)(INT64_C(0))), ((uint64_t)(UINT64_C(0))));
-}
-mod_src_type_store_flo_type_store_failure("expected a primitive type token");
-return ((int32_t)(INT64_C(0)));
-}
-
-
-int32_t mod_src_type_store_flo_pointer_type(int32_t element) {
-if ((mod_src_type_store_flo_find_semantic_type(element) == NULL)) {
-mod_src_type_store_flo_type_store_failure("invalid pointer element type");
-return ((int32_t)(INT64_C(0)));
-}
-return mod_src_type_store_flo_intern_semantic_type(SEMANTIC_POINTER, ((int32_t)(INT64_C(0))), element, ((int32_t)(INT64_C(0))), ((uint64_t)(UINT64_C(0))));
-}
-
-
-int32_t mod_src_type_store_flo_array_type(int32_t element, uint64_t length) {
-if ((mod_src_type_store_flo_find_semantic_type(element) == NULL)) {
-mod_src_type_store_flo_type_store_failure("invalid array element type");
-return ((int32_t)(INT64_C(0)));
-}
-return mod_src_type_store_flo_intern_semantic_type(SEMANTIC_ARRAY, ((int32_t)(INT64_C(0))), element, ((int32_t)(INT64_C(0))), length);
-}
-
-
-int32_t mod_src_type_store_flo_union_type(int32_t* members, int32_t count) {
-if ((count <= ((int32_t)(INT64_C(0))))) {
-mod_src_type_store_flo_type_store_failure("semantic union requires at least one member");
-return ((int32_t)(INT64_C(0)));
-}
-if ((members == NULL)) {
-mod_src_type_store_flo_type_store_failure("missing semantic union members");
-return ((int32_t)(INT64_C(0)));
-}
-int32_t tail = ((int32_t)(INT64_C(0)));
-int32_t index = count;
-while ((index > ((int32_t)(INT64_C(0))))) {
-index = flower_sub_i32(index, ((int32_t)(INT64_C(1))));
-SemanticTypeNode* member = mod_src_type_store_flo_find_semantic_type(members[index]);
-if ((member == NULL)) {
-mod_src_type_store_flo_type_store_failure("invalid semantic union member");
-return ((int32_t)(INT64_C(0)));
-}
-if ((member->kind == SEMANTIC_UNION_MEMBER)) {
-mod_src_type_store_flo_type_store_failure("member list is not a semantic type");
-return ((int32_t)(INT64_C(0)));
-}
-tail = mod_src_type_store_flo_intern_semantic_type(SEMANTIC_UNION_MEMBER, ((int32_t)(INT64_C(0))), members[index], tail, ((uint64_t)(UINT64_C(0))));
-}
-return mod_src_type_store_flo_intern_semantic_type(SEMANTIC_UNION, ((int32_t)(INT64_C(0))), tail, ((int32_t)(INT64_C(0))), ((uint64_t)(UINT64_C(0))));
-}
-
-
-int32_t mod_src_type_store_flo_named_type(int32_t declaration_id, int is_raw_union) {
-if ((declaration_id <= ((int32_t)(INT64_C(0))))) {
-mod_src_type_store_flo_type_store_failure("invalid named-type declaration ID");
-return ((int32_t)(INT64_C(0)));
-}
-int32_t kind = SEMANTIC_STRUCT;
-if (is_raw_union) {
-kind = SEMANTIC_RAW_UNION;
-}
-return mod_src_type_store_flo_intern_semantic_type(kind, ((int32_t)(INT64_C(0))), ((int32_t)(INT64_C(0))), declaration_id, ((uint64_t)(UINT64_C(0))));
-}
-
-
-void mod_src_type_store_flo_reset() {
-SemanticTypeNode* node = semantic_type_head;
-while ((node != NULL)) {
-SemanticTypeNode* following = node->next;
-free(node);
-node = following;
-}
-semantic_type_head = NULL;
-semantic_type_count = ((int32_t)(INT64_C(0)));
 }
 
 
@@ -5183,20 +5217,34 @@ env->func_count = flower_add_i32(env->func_count, ((int32_t)(INT64_C(1))));
 }
 
 
+int mod_src_typecheck_flo_resolve_variable_declaration(TypeEnv* env, AST* ast) {
+ast->data._var_decl.semantic_type_id = ((int32_t)(INT64_C(0)));
+TypeInfo* resolved = malloc(sizeof(TypeInfo));
+mod_src_typecheck_flo_copy_type(resolved, &(ast->data._var_decl.typeInfo));
+if (!(mod_src_typecheck_flo_resolve_type_alias(env, resolved, ast))) {
+free(resolved);
+return 0;
+}
+mod_src_typecheck_flo_copy_type(&(ast->data._var_decl.typeInfo), resolved);
+ast->data._var_decl.semantic_type_id = mod_src_type_bridge_flo_builtin_type_id(resolved);
+free(resolved);
+return 1;
+}
+
+
 void mod_src_typecheck_flo_register_var(TypeEnv* env, AST* ast, char* src) {
 if ((ast == NULL)) {
 return;}
 if ((env->var_count >= ((int32_t)(INT64_C(2048))))) {
 mod_src_typecheck_flo_type_error(env, ast, "type environment struct table overflow");
 return;}
+if (!(mod_src_typecheck_flo_resolve_variable_declaration(env, ast))) {
+return;}
 VarInfo* info = (env->vars + env->var_count);
 info->src = src;
 info->name_start = ast->data._var_decl.name_start;
 info->name_length = ast->data._var_decl.name_length;
 mod_src_typecheck_flo_copy_type(&(info->typeInfo), &(ast->data._var_decl.typeInfo));
-if (!(mod_src_typecheck_flo_resolve_type_alias(env, &(info->typeInfo), ast))) {
-return;}
-mod_src_typecheck_flo_copy_type(&(ast->data._var_decl.typeInfo), &(info->typeInfo));
 info->binding_kind = VAR_BINDING_BASE;
 env->var_count = flower_add_i32(env->var_count, ((int32_t)(INT64_C(1))));
 }
@@ -7222,6 +7270,8 @@ inside_function = ((int32_t)(INT64_C(0)));
 }
 }
 else if ((curr->kind == AST_VAR_DECL)) {
+if (!(mod_src_typecheck_flo_resolve_variable_declaration(env, curr))) {
+return;}
 if ((curr->data._var_decl.value != NULL)) {
 TypeInfo* value_type = malloc(sizeof(TypeInfo));
 TypeInfo* expected_type = malloc(sizeof(TypeInfo));
@@ -7556,7 +7606,9 @@ mod_src_typecheck_flo_typecheck_ast(env, m->ast, m->src);
 current_type_module = NULL;
 int32_t count = env->error_count;
 free(env);
+if ((count > ((int32_t)(INT64_C(0))))) {
 mod_src_type_store_flo_reset();
+}
 return count;
 }
 int32_t has_stdlib = ((int32_t)(INT64_C(0)));
@@ -8664,7 +8716,55 @@ fprintf(out, ")");
 }
 
 
+void mod_src_codegen_flo_emit_semantic_variable_declaration(AST* ast, FILE* out, char* src) {
+int32_t type_id = ast->data._var_decl.semantic_type_id;
+uint64_t array_length = ((uint64_t)(UINT64_C(0)));
+int has_array = 0;
+if ((mod_src_type_store_flo_kind_of(type_id) == SEMANTIC_ARRAY)) {
+has_array = 1;
+array_length = mod_src_type_store_flo_length_of(type_id);
+type_id = mod_src_type_store_flo_element_of(type_id);
+if ((array_length > ((uint64_t)(UINT64_C(2147483647))))) {
+printf("Internal codegen error: array exceeds current declaration limit\n");
+exit(((int32_t)(INT64_C(1))));
+return;}
+}
+int32_t pointer_count = ((int32_t)(INT64_C(0)));
+while ((mod_src_type_store_flo_kind_of(type_id) == SEMANTIC_POINTER)) {
+pointer_count = flower_add_i32(pointer_count, ((int32_t)(INT64_C(1))));
+type_id = mod_src_type_store_flo_element_of(type_id);
+}
+if ((mod_src_type_store_flo_kind_of(type_id) != SEMANTIC_PRIMITIVE)) {
+printf("Internal codegen error: unsupported migrated variable type");
+exit(((int32_t)(INT64_C(1))));
+return;}
+int32_t base = mod_src_type_store_flo_primitive_of(type_id);
+if ((base == TOKEN_STRING)) {
+fprintf(out, "flower_string");
+}
+else if ((mod_src_ast_flo_integer_type_width(base) != ((int32_t)(INT64_C(0))))) {
+fprintf(out, "%s", mod_src_codegen_flo_integer_c_type_name(base));
+}
+else {
+fprintf(out, "%s", mod_src_codegen_flo_token_to_string(base));
+}
+int32_t i = ((int32_t)(INT64_C(0)));
+while ((i < pointer_count)) {
+fprintf(out, "*");
+i = flower_add_i32(i, ((int32_t)(INT64_C(1))));
+}
+fprintf(out, " %.*s", ast->data._var_decl.name_length, (src + ast->data._var_decl.name_start));
+if (has_array) {
+fprintf(out, "[%d]", flower_integer_i32((uint64_t)(array_length)));
+}
+}
+
+
 void mod_src_codegen_flo_gen_var_decl(AST* ast, FILE* out, char* src) {
+if ((ast->data._var_decl.semantic_type_id != ((int32_t)(INT64_C(0))))) {
+mod_src_codegen_flo_emit_semantic_variable_declaration(ast, out, src);
+}
+else {
 mod_src_codegen_flo_typeinfo_to_string(&(ast->data._var_decl.typeInfo), out, src);
 fprintf(out, " %.*s", ast->data._var_decl.name_length, (src + ast->data._var_decl.name_start));
 if ((ast->data._var_decl.typeInfo.array_size == ((int32_t)(-INT64_C(1))))) {
@@ -8677,6 +8777,7 @@ else if ((ast->data._var_decl.typeInfo.arr_size_expr != NULL)) {
 fprintf(out, "[");
 mod_src_codegen_flo_gen_expr(ast->data._var_decl.typeInfo.arr_size_expr, out, src);
 fprintf(out, "]");
+}
 }
 if ((ast->data._var_decl.value != NULL)) {
 fprintf(out, " = ");
@@ -9501,6 +9602,7 @@ snprintf(out_c, ((uint64_t)sizeof(out_c)), "%s.c", argv[flower_add_i32(i, ((int3
 else {
 if ((system("mkdir -p output") != ((int32_t)(INT64_C(0))))) {
 printf("%sFailed to create output directory\n%s", RED, RESET);
+mod_src_type_store_flo_reset();
 return ((int32_t)(-INT64_C(1)));
 }
 snprintf(out_c, ((uint64_t)sizeof(out_c)), "output/out.c");
@@ -9508,6 +9610,7 @@ snprintf(out_c, ((uint64_t)sizeof(out_c)), "output/out.c");
 FILE* output = fopen(out_c, "w");
 if (!(output)) {
 printf("%sFailed to open output file\n%s", RED, RESET);
+mod_src_type_store_flo_reset();
 return ((int32_t)(-INT64_C(1)));
 }
 int32_t has_output = ((int32_t)(INT64_C(0)));
@@ -9540,6 +9643,7 @@ fflush(stdout);
 mod_src_codegen_flo_emit_string_runtime(output);
 mod_src_codegen_flo_emit_includes(mods, output);
 mod_src_codegen_flo_codegen(mods, output);
+mod_src_type_store_flo_reset();
 mod_src_module_flo_prune_module_set(mods);
 fclose(output);
 char bin_name[512];

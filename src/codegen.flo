@@ -1,5 +1,6 @@
 import "src/lexer.flo" as lexer
 import "src/parser.flo" as parser
+import "src/type_store.flo" as semantic_types
 import "src/file.flo" as file
 import "src/module.flo" as module
 import "src/stdlib/cstr.flo" as cstr
@@ -1180,26 +1181,86 @@ end
 
 // === VARIABLES ===
 
-func gen_var_decl(ast: @AST, out: @FILE, src: @char): void
-    typeinfo_to_string(&ast.data._var_decl.typeInfo, out, src)
-    fprintf(out, " %.*s", ast.data._var_decl.name_length, src + ast.data._var_decl.name_start)
-    if ast.data._var_decl.typeInfo.array_size == -1:
-        fprintf(out, "[]")
-    else if ast.data._var_decl.typeInfo.array_size != 0:
-        fprintf(out, "[%d]", ast.data._var_decl.typeInfo.array_size)
-    else if ast.data._var_decl.typeInfo.arr_size_expr != null:
-        fprintf(out, "[")
-        gen_expr(ast.data._var_decl.typeInfo.arr_size_expr, out, src)
-        fprintf(out, "]")
+func emit_semantic_variable_declaration(ast: @AST, out: @FILE, src: @char): void
+    type_id: int = ast.data._var_decl.semantic_type_id
+    array_length: u64 = 0
+    has_array: bool = false
+   
+    if semantic_types.kind_of(type_id) == SEMANTIC_ARRAY:
+        has_array = true
+        array_length = semantic_types.length_of(type_id)
+        type_id = semantic_types.element_of(type_id)
+
+        if array_length > 2147483647:
+            printf("Internal codegen error: array exceeds current declaration limit\n")
+            exit(1)
+            return
+        end
     end
+
+    pointer_count: int = 0
+    while semantic_types.kind_of(type_id) == SEMANTIC_POINTER:
+        pointer_count = pointer_count + 1
+        type_id = semantic_types.element_of(type_id)
+    end
+
+    if semantic_types.kind_of(type_id) != SEMANTIC_PRIMITIVE:
+        printf("Internal codegen error: unsupported migrated variable type")
+        exit(1)
+        return
+    end
+
+    base: int = semantic_types.primitive_of(type_id)
+
+    if base == TOKEN_STRING:
+        fprintf(out, "flower_string")
+    else if integer_type_width(base) != 0:
+        fprintf(out, "%s", integer_c_type_name(base))
+    else:
+        fprintf(out, "%s", token_to_string(base))
+    end
+
+    i: int = 0
+    while i < pointer_count:
+        fprintf(out, "*")
+        i = i + 1
+    end
+
+    fprintf(out, " %.*s", ast.data._var_decl.name_length, src + ast.data._var_decl.name_start)
+
+    if has_array:
+        fprintf(out, "[%d]", array_length as int)
+    end
+end
+
+func gen_var_decl(ast: @AST, out: @FILE, src: @char): void
+    if ast.data._var_decl.semantic_type_id != 0:
+        emit_semantic_variable_declaration(ast, out, src)
+    else:
+        typeinfo_to_string(&ast.data._var_decl.typeInfo, out, src)
+        fprintf(out, " %.*s", ast.data._var_decl.name_length, src + ast.data._var_decl.name_start)
+        
+        if ast.data._var_decl.typeInfo.array_size == -1:
+            fprintf(out, "[]")
+        else if ast.data._var_decl.typeInfo.array_size != 0:
+            fprintf(out, "[%d]", ast.data._var_decl.typeInfo.array_size)
+        else if ast.data._var_decl.typeInfo.arr_size_expr != null:
+            fprintf(out, "[")
+            gen_expr(ast.data._var_decl.typeInfo.arr_size_expr, out, src)
+            fprintf(out, "]")
+        end
+    end
+
     if ast.data._var_decl.value != null:
         fprintf(out, " = ")
+
         if ast.data._var_decl.union_member_index != 0:
             gen_packed_union_value(&ast.data._var_decl.typeInfo, ast.data._var_decl.union_member_index, ast.data._var_decl.value, out, src)
         else:
             gen_expr(ast.data._var_decl.value, out, src)
         end
     end
+
     fprintf(out, ";\n")
 end
 

@@ -386,6 +386,7 @@ struct var_decl {
     typeInfo: TypeInfo,
     value: @AST,
     union_member_index: int,
+    semantic_type_id: int,
 }
 
 struct var_ass {

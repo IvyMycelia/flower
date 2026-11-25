@@ -76,6 +76,7 @@ test: build
 	@sh ./scripts/tests/types/test_type_store.sh
 	@sh ./scripts/tests/types/test_type_bridge.sh
 	@sh ./scripts/tests/types/test_named_types.sh
+	@sh ./scripts/tests/types/test_semantic_declarations.sh
 
 clean:
 	@rm -rf output/
