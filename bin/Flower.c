@@ -1505,6 +1505,7 @@ int32_t name_length;
 int32_t is_func;
 TypeInfo return_type;
 AST* params;
+int32_t return_type_id;
 } forwrd;
 
 
@@ -1540,6 +1541,7 @@ TypeInfo typeInfo;
 int32_t is_hidden;
 int32_t is_frozen;
 int32_t is_readonly;
+int32_t semantic_type_id;
 } struct_field;
 
 
@@ -1610,6 +1612,7 @@ int32_t name_length;
 AST* params;
 AST* body;
 TypeInfo return_type;
+int32_t return_type_id;
 } func_def;
 
 
@@ -1617,6 +1620,7 @@ typedef struct func_params {
 int32_t name_start;
 int32_t name_length;
 TypeInfo typeInfo;
+int32_t semantic_type_id;
 } func_params;
 
 
@@ -5114,6 +5118,9 @@ else if ((curr->kind == AST_FORWARD)) {
 if (curr->data._forward.is_func) {
 if (!(mod_src_typecheck_flo_resolve_parameter_types(env, curr->data._forward.params))) {
 return;}
+if (!(mod_src_typecheck_flo_resolve_type_alias(env, &(curr->data._forward.return_type), curr))) {
+return;}
+curr->data._forward.return_type_id = mod_src_type_bridge_flo_builtin_type_id(&(curr->data._forward.return_type));
 }
 }
 else if ((curr->kind == AST_TYPE_ALIAS)) {
@@ -5161,6 +5168,7 @@ mod_src_typecheck_flo_copy_type(&(finfo->typeInfo), &(field->data._struct_field.
 if (!(mod_src_typecheck_flo_resolve_type_alias(env, &(finfo->typeInfo), field))) {
 return;}
 mod_src_typecheck_flo_copy_type(&(field->data._struct_field.typeInfo), &(finfo->typeInfo));
+field->data._struct_field.semantic_type_id = mod_src_type_bridge_flo_builtin_type_id(&(finfo->typeInfo));
 if ((info->is_raw_union  &&  finfo->typeInfo.is_union)) {
 mod_src_typecheck_flo_type_error(env, field, "semantic union fields are not lowered yet");
 }
@@ -5193,6 +5201,7 @@ free(resolved);
 return 0;
 }
 mod_src_typecheck_flo_copy_type(&(param->data._func_params.typeInfo), resolved);
+param->data._func_params.semantic_type_id = mod_src_type_bridge_flo_builtin_type_id(resolved);
 free(resolved);
 param = param->next;
 }
@@ -5212,7 +5221,10 @@ info->name_start = ast->data._func_def.name_start;
 info->name_length = ast->data._func_def.name_length;
 info->params = ast->data._func_def.params;
 mod_src_typecheck_flo_copy_type(&(info->return_type), &(ast->data._func_def.return_type));
-mod_src_typecheck_flo_resolve_type_alias(env, &(info->return_type), ast);
+if (!(mod_src_typecheck_flo_resolve_type_alias(env, &(info->return_type), ast))) {
+return;}
+mod_src_typecheck_flo_copy_type(&(ast->data._func_def.return_type), &(info->return_type));
+ast->data._func_def.return_type_id = mod_src_type_bridge_flo_builtin_type_id(&(info->return_type));
 env->func_count = flower_add_i32(env->func_count, ((int32_t)(INT64_C(1))));
 }
 
@@ -8181,6 +8193,73 @@ void mod_src_codegen_flo_gen_expr(AST* ast, FILE* out, char* src);
 void mod_src_codegen_flo_gen_statement(AST* ast, FILE* out, char* src);
 
 
+void mod_src_codegen_flo_emit_resolved_type(int32_t type_id, TypeInfo* legacy, FILE* out, char* src) {
+if ((type_id == ((int32_t)(INT64_C(0))))) {
+mod_src_codegen_flo_typeinfo_to_string(legacy, out, src);
+return;}
+int32_t current = type_id;
+if ((mod_src_type_store_flo_kind_of(current) == SEMANTIC_ARRAY)) {
+current = mod_src_type_store_flo_element_of(current);
+}
+int32_t pointer_count = ((int32_t)(INT64_C(0)));
+while ((mod_src_type_store_flo_kind_of(current) == SEMANTIC_POINTER)) {
+pointer_count = flower_add_i32(pointer_count, ((int32_t)(INT64_C(1))));
+current = mod_src_type_store_flo_element_of(current);
+}
+if ((mod_src_type_store_flo_kind_of(current) != SEMANTIC_PRIMITIVE)) {
+printf("Internal codegen error: unsupported resolved declaration type\n");
+exit(((int32_t)(INT64_C(1))));
+return;}
+int32_t base = mod_src_type_store_flo_primitive_of(current);
+if ((base == TOKEN_STRING)) {
+fprintf(out, "flower_string");
+}
+else if ((mod_src_ast_flo_integer_type_width(base) != ((int32_t)(INT64_C(0))))) {
+fprintf(out, "%s", mod_src_codegen_flo_integer_c_type_name(base));
+}
+else {
+fprintf(out, "%s", mod_src_codegen_flo_token_to_string(base));
+}
+int32_t i = ((int32_t)(INT64_C(0)));
+while ((i < pointer_count)) {
+fprintf(out, "*");
+i = flower_add_i32(i, ((int32_t)(INT64_C(1))));
+}
+}
+
+
+void mod_src_codegen_flo_emit_declaration_array_suffix(int32_t type_id, TypeInfo* legacy, FILE* out, char* src) {
+if ((type_id != ((int32_t)(INT64_C(0))))) {
+if ((mod_src_type_store_flo_kind_of(type_id) == SEMANTIC_ARRAY)) {
+uint64_t length = mod_src_type_store_flo_length_of(type_id);
+if ((length > ((uint64_t)(UINT64_C(2147483647))))) {
+printf("Internal codegen error: array exceeds current declaration limit\n");
+exit(((int32_t)(INT64_C(1))));
+return;}
+fprintf(out, "[%d]", flower_integer_i32((uint64_t)(length)));
+}
+return;}
+if ((legacy->array_size == ((int32_t)(-INT64_C(1))))) {
+fprintf(out, "[]");
+}
+else if ((legacy->array_size != ((int32_t)(INT64_C(0))))) {
+fprintf(out, "[%d]", legacy->array_size);
+}
+else if ((legacy->arr_size_expr != NULL)) {
+fprintf(out, "[");
+mod_src_codegen_flo_gen_expr(legacy->arr_size_expr, out, src);
+fprintf(out, "]");
+}
+}
+
+
+void mod_src_codegen_flo_emit_declaration(int32_t type_id, TypeInfo* legacy, int32_t name_start, int32_t name_length, FILE* out, char* src) {
+mod_src_codegen_flo_emit_resolved_type(type_id, legacy, out, src);
+fprintf(out, " %.*s", name_length, (src + name_start));
+mod_src_codegen_flo_emit_declaration_array_suffix(type_id, legacy, out, src);
+}
+
+
 void mod_src_codegen_flo_gen_if(AST* ast, FILE* out, char* src, int32_t is_else_if) {
 if (is_else_if) {
 if ((ast->data._if_condition.condition == NULL)) {
@@ -8335,19 +8414,7 @@ return;}
 fprintf(out, "\n\ntypedef struct %.*s {\n", ast->data._struct_def.name_length, (src + ast->data._struct_def.name_start));
 AST* field = ast->data._struct_def.fields;
 while ((field != NULL)) {
-mod_src_codegen_flo_typeinfo_to_string(&(field->data._struct_field.typeInfo), out, src);
-fprintf(out, " %.*s", field->data._struct_field.name_length, (src + field->data._struct_field.name_start));
-if ((field->data._struct_field.typeInfo.array_size == ((int32_t)(-INT64_C(1))))) {
-fprintf(out, "[]");
-}
-else if ((field->data._struct_field.typeInfo.array_size > ((int32_t)(INT64_C(0))))) {
-fprintf(out, "[%d]", field->data._struct_field.typeInfo.array_size);
-}
-else if ((field->data._struct_field.typeInfo.arr_size_expr != NULL)) {
-fprintf(out, "[");
-mod_src_codegen_flo_gen_expr(field->data._struct_field.typeInfo.arr_size_expr, out, src);
-fprintf(out, "]");
-}
+mod_src_codegen_flo_emit_declaration(field->data._struct_field.semantic_type_id, &(field->data._struct_field.typeInfo), field->data._struct_field.name_start, field->data._struct_field.name_length, out, src);
 fprintf(out, ";\n");
 field = field->next;
 }
@@ -8594,19 +8661,7 @@ return;}
 fprintf(out, "\n\ntypedef union %.*s {\n", ast->data._union_def.name_length, (src + ast->data._union_def.name_start));
 AST* field = ast->data._union_def.fields;
 while ((field != NULL)) {
-mod_src_codegen_flo_typeinfo_to_string(&(field->data._struct_field.typeInfo), out, src);
-fprintf(out, " %.*s", field->data._struct_field.name_length, (src + field->data._union_def.name_start));
-if ((field->data._struct_field.typeInfo.array_size == ((int32_t)(-INT64_C(1))))) {
-fprintf(out, "[]");
-}
-else if ((field->data._struct_field.typeInfo.array_size > ((int32_t)(INT64_C(0))))) {
-fprintf(out, "[%d]", field->data._struct_field.typeInfo.array_size);
-}
-else if ((field->data._struct_field.typeInfo.arr_size_expr != NULL)) {
-fprintf(out, "[");
-mod_src_codegen_flo_gen_expr(field->data._struct_field.typeInfo.arr_size_expr, out, src);
-fprintf(out, "]");
-}
+mod_src_codegen_flo_emit_declaration(field->data._struct_field.semantic_type_id, &(field->data._struct_field.typeInfo), field->data._struct_field.name_start, field->data._struct_field.name_length, out, src);
 fprintf(out, ";\n");
 field = field->next;
 }
@@ -8628,25 +8683,13 @@ Module* mod_src_codegen_flo_resolve_called_function_module(char* src, int32_t st
 
 
 void mod_src_codegen_flo_gen_param(AST* param, FILE* out, char* src) {
-mod_src_codegen_flo_typeinfo_to_string(&(param->data._func_params.typeInfo), out, src);
-fprintf(out, " %.*s", param->data._func_params.name_length, (src + param->data._func_params.name_start));
-if ((param->data._func_params.typeInfo.array_size == ((int32_t)(-INT64_C(1))))) {
-fprintf(out, "[]");
-}
-else if ((param->data._func_params.typeInfo.array_size != ((int32_t)(INT64_C(0))))) {
-fprintf(out, "[%d]", param->data._func_params.typeInfo.array_size);
-}
-else if ((param->data._func_params.typeInfo.arr_size_expr != NULL)) {
-fprintf(out, "[");
-mod_src_codegen_flo_gen_expr(param->data._func_params.typeInfo.arr_size_expr, out, src);
-fprintf(out, "]");
-}
+mod_src_codegen_flo_emit_declaration(param->data._func_params.semantic_type_id, &(param->data._func_params.typeInfo), param->data._func_params.name_start, param->data._func_params.name_length, out, src);
 }
 
 
 void mod_src_codegen_flo_gen_func_def(AST* ast, FILE* out, char* src) {
 fprintf(out, "\n\n");
-mod_src_codegen_flo_typeinfo_to_string(&(ast->data._func_def.return_type), out, src);
+mod_src_codegen_flo_emit_resolved_type(ast->data._func_def.return_type_id, &(ast->data._func_def.return_type), out, src);
 fprintf(out, " ");
 mod_src_codegen_flo_emit_lowered_func_name(current_codegen_module, out, src, ast->data._func_def.name_start, ast->data._func_def.name_length);
 fprintf(out, "(");
@@ -8716,69 +8759,8 @@ fprintf(out, ")");
 }
 
 
-void mod_src_codegen_flo_emit_semantic_variable_declaration(AST* ast, FILE* out, char* src) {
-int32_t type_id = ast->data._var_decl.semantic_type_id;
-uint64_t array_length = ((uint64_t)(UINT64_C(0)));
-int has_array = 0;
-if ((mod_src_type_store_flo_kind_of(type_id) == SEMANTIC_ARRAY)) {
-has_array = 1;
-array_length = mod_src_type_store_flo_length_of(type_id);
-type_id = mod_src_type_store_flo_element_of(type_id);
-if ((array_length > ((uint64_t)(UINT64_C(2147483647))))) {
-printf("Internal codegen error: array exceeds current declaration limit\n");
-exit(((int32_t)(INT64_C(1))));
-return;}
-}
-int32_t pointer_count = ((int32_t)(INT64_C(0)));
-while ((mod_src_type_store_flo_kind_of(type_id) == SEMANTIC_POINTER)) {
-pointer_count = flower_add_i32(pointer_count, ((int32_t)(INT64_C(1))));
-type_id = mod_src_type_store_flo_element_of(type_id);
-}
-if ((mod_src_type_store_flo_kind_of(type_id) != SEMANTIC_PRIMITIVE)) {
-printf("Internal codegen error: unsupported migrated variable type");
-exit(((int32_t)(INT64_C(1))));
-return;}
-int32_t base = mod_src_type_store_flo_primitive_of(type_id);
-if ((base == TOKEN_STRING)) {
-fprintf(out, "flower_string");
-}
-else if ((mod_src_ast_flo_integer_type_width(base) != ((int32_t)(INT64_C(0))))) {
-fprintf(out, "%s", mod_src_codegen_flo_integer_c_type_name(base));
-}
-else {
-fprintf(out, "%s", mod_src_codegen_flo_token_to_string(base));
-}
-int32_t i = ((int32_t)(INT64_C(0)));
-while ((i < pointer_count)) {
-fprintf(out, "*");
-i = flower_add_i32(i, ((int32_t)(INT64_C(1))));
-}
-fprintf(out, " %.*s", ast->data._var_decl.name_length, (src + ast->data._var_decl.name_start));
-if (has_array) {
-fprintf(out, "[%d]", flower_integer_i32((uint64_t)(array_length)));
-}
-}
-
-
 void mod_src_codegen_flo_gen_var_decl(AST* ast, FILE* out, char* src) {
-if ((ast->data._var_decl.semantic_type_id != ((int32_t)(INT64_C(0))))) {
-mod_src_codegen_flo_emit_semantic_variable_declaration(ast, out, src);
-}
-else {
-mod_src_codegen_flo_typeinfo_to_string(&(ast->data._var_decl.typeInfo), out, src);
-fprintf(out, " %.*s", ast->data._var_decl.name_length, (src + ast->data._var_decl.name_start));
-if ((ast->data._var_decl.typeInfo.array_size == ((int32_t)(-INT64_C(1))))) {
-fprintf(out, "[]");
-}
-else if ((ast->data._var_decl.typeInfo.array_size != ((int32_t)(INT64_C(0))))) {
-fprintf(out, "[%d]", ast->data._var_decl.typeInfo.array_size);
-}
-else if ((ast->data._var_decl.typeInfo.arr_size_expr != NULL)) {
-fprintf(out, "[");
-mod_src_codegen_flo_gen_expr(ast->data._var_decl.typeInfo.arr_size_expr, out, src);
-fprintf(out, "]");
-}
-}
+mod_src_codegen_flo_emit_declaration(ast->data._var_decl.semantic_type_id, &(ast->data._var_decl.typeInfo), ast->data._var_decl.name_start, ast->data._var_decl.name_length, out, src);
 if ((ast->data._var_decl.value != NULL)) {
 fprintf(out, " = ");
 if ((ast->data._var_decl.union_member_index != ((int32_t)(INT64_C(0))))) {
@@ -8806,7 +8788,7 @@ fprintf(out, ";\n");
 
 void mod_src_codegen_flo_gen_forward(AST* ast, FILE* out, char* src) {
 if (ast->data._forward.is_func) {
-mod_src_codegen_flo_typeinfo_to_string(&(ast->data._forward.return_type), out, src);
+mod_src_codegen_flo_emit_resolved_type(ast->data._forward.return_type_id, &(ast->data._forward.return_type), out, src);
 fprintf(out, " ");
 mod_src_codegen_flo_emit_lowered_func_name(current_codegen_module, out, src, ast->data._forward.name_start, ast->data._forward.name_length);
 fprintf(out, "(");

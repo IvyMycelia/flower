@@ -298,7 +298,8 @@ struct forwrd {
     name_length: int,
     is_func: int,
     return_type: TypeInfo,
-    params: @AST
+    params: @AST,
+    return_type_id: int,
 }
 
 struct alias_call {
@@ -333,6 +334,7 @@ struct struct_field {
     is_hidden: int,
     is_frozen: int,
     is_readonly: int,
+    semantic_type_id: int,
 }
 
 struct struct_lit {
@@ -410,12 +412,14 @@ struct func_def {
     params: @AST,
     body: @AST,
     return_type: TypeInfo,
+    return_type_id: int,
 }
 
 struct func_params {
     name_start: int,
     name_length: int,
-    typeInfo: TypeInfo
+    typeInfo: TypeInfo,
+    semantic_type_id: int,
 }
 
 struct func_call {

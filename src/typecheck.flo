@@ -1042,6 +1042,12 @@ func typecheck_collect(env: @TypeEnv, ast: @AST, src: @char): void
                 if not resolve_parameter_types(env, curr.data._forward.params):
                     return
                 end
+
+                if not resolve_type_alias(env, &curr.data._forward.return_type, curr):
+                    return
+                end
+
+                curr.data._forward.return_type_id = type_bridge.builtin_type_id(&curr.data._forward.return_type)
             end
 
         else if curr.kind == AST_TYPE_ALIAS:
@@ -1101,6 +1107,7 @@ func complete_named_fields(env: @TypeEnv, ast: @AST, src: @char, fields: @AST): 
         end
 
         copy_type(&field.data._struct_field.typeInfo, &finfo.typeInfo)
+        field.data._struct_field.semantic_type_id = type_bridge.builtin_type_id(&finfo.typeInfo)
 
         if info.is_raw_union and finfo.typeInfo.is_union:
             type_error(env, field, "semantic union fields are not lowered yet")
@@ -1136,6 +1143,8 @@ func resolve_parameter_types(env: @TypeEnv, params: @AST): bool
         end
 
         copy_type(&param.data._func_params.typeInfo, resolved)
+        param.data._func_params.semantic_type_id = type_bridge.builtin_type_id(resolved)
+
         prune resolved
         param = param.next
     end
@@ -1159,8 +1168,16 @@ func register_func(env: @TypeEnv, ast: @AST, src: @char): void
     info.name_start = ast.data._func_def.name_start
     info.name_length = ast.data._func_def.name_length
     info.params = ast.data._func_def.params
+
     copy_type(&info.return_type, &ast.data._func_def.return_type)
-    resolve_type_alias(env, &info.return_type, ast)
+    
+    if not resolve_type_alias(env, &info.return_type, ast):
+        return
+    end
+
+    copy_type(&ast.data._func_def.return_type, &info.return_type)
+    ast.data._func_def.return_type_id = type_bridge.builtin_type_id(&info.return_type)
+
     env.func_count = env.func_count + 1
 end
 

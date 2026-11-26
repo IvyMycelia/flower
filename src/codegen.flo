@@ -605,6 +605,80 @@ end
 forward func gen_expr(ast: @AST, out: @FILE, src: @char): void
 forward func gen_statement(ast: @AST, out: @FILE, src: @char): void
 
+func emit_resolved_type(type_id: int, legacy: @TypeInfo, out: @FILE, src: @char): void
+    if type_id == 0:
+        typeinfo_to_string(legacy, out, src)
+        return
+    end
+
+    current: int = type_id
+
+    if semantic_types.kind_of(current) == SEMANTIC_ARRAY:
+        current = semantic_types.element_of(current)
+    end
+
+    pointer_count: int = 0
+    while semantic_types.kind_of(current) == SEMANTIC_POINTER:
+        pointer_count = pointer_count + 1
+        current = semantic_types.element_of(current)
+    end
+
+    if semantic_types.kind_of(current) != SEMANTIC_PRIMITIVE:
+        printf("Internal codegen error: unsupported resolved declaration type\n")
+        exit(1)
+        return
+    end
+
+    base: int = semantic_types.primitive_of(current)
+
+    if base == TOKEN_STRING:
+        fprintf(out, "flower_string")
+    else if integer_type_width(base) != 0:
+        fprintf(out, "%s", integer_c_type_name(base))
+    else:
+        fprintf(out, "%s", token_to_string(base))
+    end
+
+    i: int = 0
+    while i < pointer_count:
+        fprintf(out, "*")
+        i = i + 1
+    end
+end
+
+func emit_declaration_array_suffix(type_id: int, legacy: @TypeInfo, out: @FILE, src: @char): void
+    if type_id != 0:
+        if semantic_types.kind_of(type_id) == SEMANTIC_ARRAY:
+            length: u64 = semantic_types.length_of(type_id)
+
+            if length > 2147483647:
+                printf("Internal codegen error: array exceeds current declaration limit\n")
+                exit(1)
+                return
+            end
+
+            fprintf(out, "[%d]", length as int)
+        end
+
+        return
+    end
+
+    if legacy.array_size == -1:
+        fprintf(out, "[]")
+    else if legacy.array_size != 0:
+        fprintf(out, "[%d]", legacy.array_size)
+    else if legacy.arr_size_expr != null:
+        fprintf(out, "[")
+        gen_expr(legacy.arr_size_expr, out, src)
+        fprintf(out, "]")
+    end
+end
+
+func emit_declaration(type_id: int, legacy: @TypeInfo, name_start: int, name_length: int, out: @FILE, src: @char): void
+    emit_resolved_type(type_id, legacy, out, src)
+    fprintf(out, " %.*s", name_length, src + name_start)
+    emit_declaration_array_suffix(type_id, legacy, out, src)
+end
 
 // === CONDITIONALS ===
 
@@ -769,21 +843,12 @@ func gen_struct(ast: @AST, out: @FILE, src: @char): void
             return
         end
     end
+
     fprintf(out, "\n\ntypedef struct %.*s {\n", ast.data._struct_def.name_length, src + ast.data._struct_def.name_start)
+    
     field: @AST = ast.data._struct_def.fields
     while field != null:
-        typeinfo_to_string(&field.data._struct_field.typeInfo, out, src)
-        fprintf(out, " %.*s", field.data._struct_field.name_length, src + field.data._struct_field.name_start)
-
-        if field.data._struct_field.typeInfo.array_size == -1:
-            fprintf(out, "[]")
-        else if field.data._struct_field.typeInfo.array_size > 0:
-            fprintf(out, "[%d]", field.data._struct_field.typeInfo.array_size)
-        else if field.data._struct_field.typeInfo.arr_size_expr != null:
-            fprintf(out, "[")
-            gen_expr(field.data._struct_field.typeInfo.arr_size_expr, out, src)
-            fprintf(out, "]")
-        end
+        emit_declaration(field.data._struct_field.semantic_type_id, &field.data._struct_field.typeInfo, field.data._struct_field.name_start, field.data._struct_field.name_length, out, src)
 
         fprintf(out, ";\n")
         field = field.next
@@ -1040,18 +1105,7 @@ func gen_union(ast: @AST, out: @FILE, src: @char): void
     fprintf(out, "\n\ntypedef union %.*s {\n", ast.data._union_def.name_length, src + ast.data._union_def.name_start)
     field: @AST = ast.data._union_def.fields
     while field != null:
-        typeinfo_to_string(&field.data._struct_field.typeInfo, out, src)
-        fprintf(out, " %.*s", field.data._struct_field.name_length, src + field.data._union_def.name_start)
-
-        if field.data._struct_field.typeInfo.array_size == -1:
-            fprintf(out, "[]")
-        else if field.data._struct_field.typeInfo.array_size > 0:
-            fprintf(out, "[%d]", field.data._struct_field.typeInfo.array_size)
-        else if field.data._struct_field.typeInfo.arr_size_expr != null:
-            fprintf(out, "[")
-            gen_expr(field.data._struct_field.typeInfo.arr_size_expr, out, src)
-            fprintf(out, "]")
-        end
+        emit_declaration(field.data._struct_field.semantic_type_id, &field.data._struct_field.typeInfo, field.data._struct_field.name_start, field.data._struct_field.name_length, out, src)
 
         fprintf(out, ";\n")
         field = field.next
@@ -1083,24 +1137,13 @@ forward func resolve_called_function_module(src: @char, start: int, length: int)
 
 func gen_param(param: @AST, out: @FILE, src: @char): void
     // Emit: int v,
-    typeinfo_to_string(&param.data._func_params.typeInfo, out, src)
-    fprintf(out, " %.*s", param.data._func_params.name_length, src + param.data._func_params.name_start)
-
-    if param.data._func_params.typeInfo.array_size == -1:
-        fprintf(out, "[]")
-    else if param.data._func_params.typeInfo.array_size != 0:
-        fprintf(out, "[%d]", param.data._func_params.typeInfo.array_size)
-    else if param.data._func_params.typeInfo.arr_size_expr != null:
-        fprintf(out, "[")
-        gen_expr(param.data._func_params.typeInfo.arr_size_expr, out, src)
-        fprintf(out, "]")
-    end
+    emit_declaration(param.data._func_params.semantic_type_id, &param.data._func_params.typeInfo, param.data._func_params.name_start, param.data._func_params.name_length, out, src)
 end
 
 func gen_func_def(ast: @AST, out: @FILE, src: @char): void
     // Emit: int fib(
     fprintf(out, "\n\n")
-    typeinfo_to_string(&ast.data._func_def.return_type, out, src)
+    emit_resolved_type(ast.data._func_def.return_type_id, &ast.data._func_def.return_type, out, src)
     fprintf(out, " ")
     emit_lowered_func_name(current_codegen_module, out, src, ast.data._func_def.name_start, ast.data._func_def.name_length)
     fprintf(out, "(")
@@ -1181,75 +1224,8 @@ end
 
 // === VARIABLES ===
 
-func emit_semantic_variable_declaration(ast: @AST, out: @FILE, src: @char): void
-    type_id: int = ast.data._var_decl.semantic_type_id
-    array_length: u64 = 0
-    has_array: bool = false
-   
-    if semantic_types.kind_of(type_id) == SEMANTIC_ARRAY:
-        has_array = true
-        array_length = semantic_types.length_of(type_id)
-        type_id = semantic_types.element_of(type_id)
-
-        if array_length > 2147483647:
-            printf("Internal codegen error: array exceeds current declaration limit\n")
-            exit(1)
-            return
-        end
-    end
-
-    pointer_count: int = 0
-    while semantic_types.kind_of(type_id) == SEMANTIC_POINTER:
-        pointer_count = pointer_count + 1
-        type_id = semantic_types.element_of(type_id)
-    end
-
-    if semantic_types.kind_of(type_id) != SEMANTIC_PRIMITIVE:
-        printf("Internal codegen error: unsupported migrated variable type")
-        exit(1)
-        return
-    end
-
-    base: int = semantic_types.primitive_of(type_id)
-
-    if base == TOKEN_STRING:
-        fprintf(out, "flower_string")
-    else if integer_type_width(base) != 0:
-        fprintf(out, "%s", integer_c_type_name(base))
-    else:
-        fprintf(out, "%s", token_to_string(base))
-    end
-
-    i: int = 0
-    while i < pointer_count:
-        fprintf(out, "*")
-        i = i + 1
-    end
-
-    fprintf(out, " %.*s", ast.data._var_decl.name_length, src + ast.data._var_decl.name_start)
-
-    if has_array:
-        fprintf(out, "[%d]", array_length as int)
-    end
-end
-
 func gen_var_decl(ast: @AST, out: @FILE, src: @char): void
-    if ast.data._var_decl.semantic_type_id != 0:
-        emit_semantic_variable_declaration(ast, out, src)
-    else:
-        typeinfo_to_string(&ast.data._var_decl.typeInfo, out, src)
-        fprintf(out, " %.*s", ast.data._var_decl.name_length, src + ast.data._var_decl.name_start)
-        
-        if ast.data._var_decl.typeInfo.array_size == -1:
-            fprintf(out, "[]")
-        else if ast.data._var_decl.typeInfo.array_size != 0:
-            fprintf(out, "[%d]", ast.data._var_decl.typeInfo.array_size)
-        else if ast.data._var_decl.typeInfo.arr_size_expr != null:
-            fprintf(out, "[")
-            gen_expr(ast.data._var_decl.typeInfo.arr_size_expr, out, src)
-            fprintf(out, "]")
-        end
-    end
+    emit_declaration(ast.data._var_decl.semantic_type_id, &ast.data._var_decl.typeInfo, ast.data._var_decl.name_start, ast.data._var_decl.name_length, out, src)
 
     if ast.data._var_decl.value != null:
         fprintf(out, " = ")
@@ -1275,13 +1251,11 @@ func gen_var_ass(ast: @AST, out: @FILE, src: @char): void
     fprintf(out, ";\n")
 end
 
-
-
 // === IMPORT ===
 
 func gen_forward(ast: @AST, out: @FILE, src: @char): void
     if ast.data._forward.is_func:
-        typeinfo_to_string(&ast.data._forward.return_type, out, src)
+        emit_resolved_type(ast.data._forward.return_type_id, &ast.data._forward.return_type, out, src)
         fprintf(out, " ")
         emit_lowered_func_name(current_codegen_module, out, src, ast.data._forward.name_start, ast.data._forward.name_length)
         fprintf(out, "(")
